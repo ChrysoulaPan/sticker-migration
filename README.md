@@ -1,20 +1,18 @@
 # SyncCollection
 
-A hybrid sticker collection sync tool. Some pages use drag & drop HTML upload; album checklist pages use an automated browser popup.
+A sticker collection sync tool. You save LastSticker pages from your own browser and drop them into the app.
 
 ## 🚀 Navigation
 
 | Page | Method | URL to export/fetch from LastSticker |
 |---|---|---|
 | **User from file** | Drag & Drop | `laststicker.com/user/[USERNAME]/collections` |
-| **Standard Album** | Automated Browser | `laststicker.com/cards/[ALBUM_ID]` |
-| **Extended Album** | Automated Browser | `laststicker.com/cards/[ALBUM_ID]/checklist` |
-| **Album from file** | Drag & Drop | `laststicker.com/cards/[ALBUM_ID]` or `/checklist` |
+| **Album** | Automated browser, or save and Drag & Drop | `laststicker.com/cards/[ALBUM_ID]` |
 | **Album Checklist from file** | Drag & Drop | `laststicker.com/cards/s/[CATEGORY_ID]` |
 
 ---
 
-## 🛠 How to Export HTML (for Drag & Drop pages)
+## 🛠 How to Export HTML
 
 1. Visit the corresponding LastSticker URL in your browser.
 2. Right-click anywhere on the page → **Inspect** (or press `F12`).
@@ -28,18 +26,14 @@ A hybrid sticker collection sync tool. Some pages use drag & drop HTML upload; a
 
 ---
 
-## 🤖 Automated Browser Pages (Standard & Extended Album)
+## 📚 Album
 
-The **Standard Album** and **Extended Album** pages open a visible browser popup to fetch data automatically.
+- **Fetch with browser:** a visible Chromium window opens. Solve any Cloudflare check there and keep the window open.
+- **Saved files:** save the standard page with `Ctrl + S` and drop one or more files into the app.
 
-1. Enter the Album ID (e.g. `panini_world_cup_2026`) — or paste the full LastSticker URL.
-2. Click **Verify to Sync**.
-3. A Chromium browser window will open and navigate to the album page.
-4. If a **Cloudflare challenge** appears, solve it manually in the popup.
-5. Once the checklist table is visible, the app detects it automatically and captures the data.
+With several albums, use the list or Previous/Next to move between results, or **Download all** to get every CSV in one ZIP. Cards and stickers are detected automatically.
 
-> [!IMPORTANT]
-> The browser window **must remain visible** so you can interact with Cloudflare challenges.
+Extended (`/checklist`) pages are temporarily unavailable. When LastSticker fixes them, set `EXTENDED_AVAILABLE = True` in `app.py`.
 
 ---
 
@@ -55,3 +49,8 @@ py -m playwright install chromium
 ```bash
 streamlit run app.py
 ```
+
+
+## 🔖 Bookmarklet (no saving needed)
+
+Open `bookmarklet/install.html` in your browser and drag the button to the bookmarks bar. On any LastSticker album page, click the bookmark to download the checklist as CSV. Files are named `_standard`, `_standard_CHECK_EXTENDED` (the album has an extended checklist; `/checklist` pages are temporarily unavailable) or `_extended`. The source is in `bookmarklet/checklist_to_csv.js`.

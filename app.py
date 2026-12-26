@@ -2,24 +2,22 @@ import streamlit as st
 from bs4 import BeautifulSoup
 import pandas as pd
 import re
+import unicodedata
 import json
 from io import BytesIO
+from zipfile import ZipFile, ZIP_DEFLATED
 
-# Try to import playwright for Standard/Extended pages
 try:
     from scraper_utils import fetch_with_playwright
     PLAYWRIGHT_AVAILABLE = True
 except ImportError:
     PLAYWRIGHT_AVAILABLE = False
 
+# LastSticker currently cannot resolve /checklist pages. Set to True when it works again.
+EXTENDED_AVAILABLE = False
+UNAVAILABLE = "Temporarily unavailable"
+
 st.set_page_config(page_title="SyncCollection", page_icon="📓", layout="wide")
-
-use_interactive = True
-use_headful = True
-
-# Navigation
-page_options = ["User from file", "Standard Album", "Extended Album", "Album from file", "Album Checklist from file"]
-page = st.sidebar.radio("Navigation", page_options)
 
 # Parsing Utilities
 def extract_all_collections(html):
@@ -82,7 +80,7 @@ def extract_all_collections(html):
             results.append({"Collection Name": name, "Stickers Needed": ", ".join(needed), "Stickers Offered": ", ".join(offered)})
     return results
 
-def extract_stickers_from_html(html, category_option):
+def extract_stickers_from_html(html):
     soup = BeautifulSoup(html, 'html.parser')
     table = soup.find('table', id='checklist')
     name = soup.find('h1').text.replace("Checklist", "").strip() if soup.find('h1') else ""
@@ -97,6 +95,7 @@ def extract_stickers_from_html(html, category_option):
     if total_text:
         try: t_count = int("".join([c for c in total_text if c.isdigit()]))
         except: pass
+    card_album = bool(bt) and "Total cards:" in bt.get_text()
     stickers = []
     if table:
         rows = table.find('tbody').find_all('tr') if table.find('tbody') else table.find_all('tr')
@@ -105,22 +104,132 @@ def extract_stickers_from_html(html, category_option):
             if len(cols) >= 4:
                 no, title, sec, typ = [c.get_text(strip=True) for c in cols[:4]]
                 if no.lower() == "no." or title.lower() == "title": continue
-                cat = "card" if (category_option == "Cards" or (category_option == "Mixed" and "card" in typ.lower())) else "sticker"
+                cat = "card" if (card_album or "card" in typ.lower()) else "sticker"
                 stickers.append({"No.": no, "Title": title, "Section": sec, "Type": typ, "Category": cat})
     return name, year, total_text, t_type, t_count, stickers
 
-def process_album_data(html_std, html_ext, aid, cat):
-    n, y, t, tt, tc, s_std = extract_stickers_from_html(html_std, cat) if html_std else ("", "", "", "", 0, [])
-    ne, ye, te, tte, tce, s_ext = extract_stickers_from_html(html_ext, cat) if html_ext else ("", "", "", "", 0, [])
-    fn = n if n else ne; fy = y if y else ye; ft = t if t else te
-    st.subheader("Album Information")
-    st.metric("Album", fn); st.metric("Year", fy); st.metric("Total", ft)
-    full = s_std if s_std else s_ext
-    if not full: st.warning("No data found.")
+def album_id_from_input(text):
+    """Accepts an album ID or a full LastSticker album URL."""
+    text = text.strip().split("?")[0].split("#")[0]
+    m = re.search(r"/cards/([^/]+)", text)
+    return m.group(1) if m else text.strip("/")
+
+def is_block_page(html):
+    """True if the saved file is a Cloudflare block/challenge page, not an album."""
+    soup = BeautifulSoup(html, 'html.parser')
+    title = soup.title.get_text() if soup.title else ""
+    return "Attention Required" in title or "Just a moment" in title
+
+def saved_page_url(html):
+    """The address the page was saved from, if the file records it."""
+    m = re.search(r"<!--\s*saved from url=\(\d+\)(\S+)", html)
+    if m: return m.group(1)
+    soup = BeautifulSoup(html, 'html.parser')
+    tag = soup.find('link', rel='canonical', href=True)
+    if tag: return tag['href']
+    tag = soup.find('meta', property='og:url', content=True)
+    return tag['content'] if tag else ""
+
+def find_album_id(soup, url, name, typed_id):
+    """The URL suffix of the album, read from the saved page."""
+    m = re.search(r"/cards/([^/]+)(?:/checklist)?$", url)
+    if m: return m.group(1)
+    links = []  # (album ID, subpage) for every album link on the page
+    for a in soup.find_all('a', href=True):
+        m = re.match(r"(?:https?://(?:www\.)?laststicker\.com)?/cards/([^/?#]+)/?([^?#]*)", a['href'])
+        if m and m.group(1) != "s": links.append((m.group(1), m.group(2)))
+    ids = [i for i, _ in links]
+    if typed_id in ids: return typed_id
+    norm = lambda t: re.sub(r"[\W_]+", "", t.lower())
+    for i in ids:
+        if norm(i) == norm(name): return i
+    # An album page links to its own subpages (checklist etc.) more than to other albums'
+    own = [i for i, sub in links if sub]
+    if own: return max(own, key=own.count)
+    return typed_id
+
+def describe_file(html, filename, typed_id="", page_url=""):
+    """Returns (CSV name without extension, album ID to open if an extended version may exist)."""
+    soup = BeautifulSoup(html, 'html.parser')
+    url = (page_url or saved_page_url(html)).split("?")[0].split("#")[0].rstrip("/")
+    title = soup.title.get_text().strip() if soup.title else ""
+    is_extended = url.endswith("/checklist") or title.startswith("Checklist - ")
+    h1 = soup.find('h1')
+    name = h1.get_text().replace("Checklist", "").strip() if h1 else ""
+    aid = find_album_id(soup, url, name, typed_id)
+    if not aid:  # last resort: build it from the album name, then from the file name
+        aid = re.sub(r"[^\w-]+", "_", name.lower().replace("'", "")).strip("_") or filename.rsplit(".", 1)[0]
+    if is_extended: return f"{aid}_extended", ""
+    if any(re.search(rf"/cards/{re.escape(aid)}/checklist/?(?:[?#]|$)", a['href']) for a in soup.find_all('a', href=True)):
+        return f"{aid}_standard_CHECK_EXTENDED", aid
+    return f"{aid}_standard", ""
+
+def extended_button(label, aid, key):
+    if EXTENDED_AVAILABLE and aid:
+        st.link_button(label, f"https://www.laststicker.com/cards/{aid}/checklist")
     else:
-        st.success(f"Found {len(full)} stickers.")
-        st.json(full)
-        st.download_button("Download CSV", pd.DataFrame(full).to_csv(index=False).encode('utf-8'), f"{aid}.csv", "text/csv")
+        st.button(label, disabled=True, help=None if EXTENDED_AVAILABLE else UNAVAILABLE, key=key)
+
+def process_album_data(html, csv_name, ext_id, key):
+    if is_block_page(html):
+        st.error("This is a Cloudflare block page, not the album. Open the standard album page, wait until the checklist is visible, then try again.")
+        return
+    name, year, total, _, _, stickers = extract_stickers_from_html(html)
+    st.subheader("Album Information")
+    st.metric("Album", name); st.metric("Year", year); st.metric("Total", total)
+    if not stickers:
+        st.warning("No checklist found. Make sure the checklist table was visible on the album page.")
+        return
+    st.success(f"Found {len(stickers)} items.")
+    if ext_id:
+        st.warning("This album has an extended checklist, which is temporarily unavailable." if not EXTENDED_AVAILABLE else "This album has an extended checklist. Open it, save it and add it here too.")
+        extended_button("Open extended page", ext_id, f"ext_{key}")
+    st.json(stickers, expanded=False)
+    st.download_button(f"Download {csv_name}.csv", to_csv_bytes(stickers), f"{csv_name}.csv", "text/csv", key=f"csv_{key}")
+
+def show_results(results):
+    """Shows one album at a time, with a list and Previous/Next to move between them."""
+    if len(results) > 1:
+        count = len(results)
+        if st.session_state.get("album_index", 0) >= count: st.session_state.album_index = 0
+        def step(by): st.session_state.album_index = (st.session_state.get("album_index", 0) + by) % count
+        st.divider()
+        previous, picker, following = st.columns([1, 4, 1], vertical_alignment="bottom")
+        previous.button("◀ Previous", on_click=step, args=(-1,), use_container_width=True)
+        following.button("Next ▶", on_click=step, args=(1,), use_container_width=True)
+        index = picker.selectbox(f"Album results ({count}). ⚠️ means it has an extended checklist.", range(count), key="album_index",
+            format_func=lambda i: f"{i + 1}. {results[i]['csv']}" + (" ⚠️" if results[i]['ext'] else ""))
+        download_all_button(results)
+    else:
+        index = 0
+    r = results[index]
+    st.divider()
+    st.caption(r["source"])
+    process_album_data(r["html"], r["csv"], r["ext"], index)
+
+def unique_name(name, used):
+    """name, then name_2, name_3 and so on."""
+    candidate, number = name, 2
+    while candidate in used:
+        candidate, number = f"{name}_{number}", number + 1
+    used.add(candidate)
+    return candidate
+
+def to_csv_bytes(stickers):
+    return pd.DataFrame(stickers).to_csv(index=False).encode('utf-8')
+
+def download_all_button(results):
+    """One ZIP holding the CSV of every album that has a checklist."""
+    out, count = BytesIO(), 0
+    with ZipFile(out, "w", ZIP_DEFLATED) as archive:
+        for r in results:
+            stickers = [] if is_block_page(r["html"]) else extract_stickers_from_html(r["html"])[5]
+            if stickers:
+                archive.writestr(f"{r['csv']}.csv", to_csv_bytes(stickers))
+                count += 1
+    if count:
+        st.download_button(f"Download all ({count} CSV files, ZIP)", out.getvalue(), "albums_csv.zip", "application/zip",
+            type="primary", icon=":material/folder_zip:", use_container_width=True, key="csv_all")
 
 def process_category_html(html):
     soup = BeautifulSoup(html, 'html.parser')
@@ -147,9 +256,16 @@ def process_category_html(html):
             albums.append({"Album Description": d, "Publisher": p, "Year": yr, "Total Count": tot, "Category": cat, "Stickeristas": False})
     return albums
 
-# Render Pages
-if page == "User from file":
-    st.title("📓 User from file")
+# Pages
+def user_page():
+    st.title("👤 User from file")
+    st.info(
+        "**Instructions**\n\n"
+        "1. Open `laststicker.com/user/[USERNAME]/collections` in your browser. Sign in if the site asks.\n"
+        "2. When the collections are visible, press **Ctrl+S** and choose **Webpage, HTML Only**.\n"
+        "3. Drop the saved file below.\n"
+        "4. Check the results, then click **Download CSV**. It lists each collection with its needed and offered stickers."
+    )
     up = st.file_uploader("Upload Collections HTML", type=["html"])
     if up:
         res = extract_all_collections(up.read().decode("utf-8", errors="ignore"))
@@ -157,33 +273,63 @@ if page == "User from file":
         st.json(res)
         st.download_button("Download CSV", pd.DataFrame(res).to_csv(index=False).encode('utf-8'), "collections.csv", "text/csv")
 
-elif page == "Standard Album":
-    st.title("📓 Standard Album (Automated Browser)")
-    aid = st.text_input("Album ID", placeholder="e.g. panini_podosfairo_1979-1980")
-    cat = st.radio("Category", ["Stickers", "Cards", "Mixed"], index=2)
-    if st.button("Verify to Sync") and aid:
+def album_page():
+    st.title("📓 Album")
+    st.info(
+        "**Instructions**\n\n"
+        "Get an album in either of two ways:\n\n"
+        "- **Automated browser:** enter the album ID or URL and click **Fetch with browser**. A Chromium window opens. "
+        "If a Cloudflare check appears, solve it there and keep the window open until the app has the checklist.\n"
+        "- **Saved files:** open the standard page, press **Ctrl+S** when the checklist is visible, choose **Webpage, HTML Only** "
+        "and drop the file below. You can drop several at once.\n\n"
+        "Then pick an album in the results and download its CSV. Cards and stickers are detected automatically. "
+        "Extended checklists are temporarily unavailable."
+    )
+    aid = album_id_from_input(st.text_input("Album ID or URL", placeholder="e.g. panini_podosfairo_1979-1980"))
+    fetch_col, standard_col, extended_col = st.columns(3)
+    fetch = fetch_col.button("Fetch with browser", type="primary", disabled=not (aid and PLAYWRIGHT_AVAILABLE))
+    if aid:
+        standard_col.link_button("Open standard page", f"https://www.laststicker.com/cards/{aid}")
+    with extended_col:
+        extended_button("Open extended page", aid, "ext_top")
+    if not PLAYWRIGHT_AVAILABLE:
+        st.caption("Automated browser not installed. See the README prerequisites.")
+
+    fetched = st.session_state.setdefault("fetched", {})  # album ID -> page HTML, kept across reruns
+    if fetch:
+        url = f"https://www.laststicker.com/cards/{aid}"
         with st.spinner("Fetching..."):
-            html = fetch_with_playwright(f"https://www.laststicker.com/cards/{aid}", None, None, headless=not use_headful, interactive=use_interactive, target_selector="table#checklist")
-            process_album_data(html, "", aid, cat)
+            html = fetch_with_playwright(url, None, None, headless=False, interactive=True, target_selector="table#checklist")
+        if html.startswith("ERROR"):
+            st.error(html)
+        else:
+            fetched.pop(aid, None)
+            fetched[aid] = html
+            st.session_state.album_index = 0
 
-elif page == "Extended Album":
-    st.title("📓 Extended Album (Automated Browser)")
-    aid = st.text_input("Album ID", placeholder="e.g. panini_podosfairo_1979-1980")
-    cat = st.radio("Category", ["Stickers", "Cards", "Mixed"], index=2)
-    if st.button("Verify to Sync") and aid:
-        with st.spinner("Fetching..."):
-            html = fetch_with_playwright(f"https://www.laststicker.com/cards/{aid}/checklist", None, None, headless=not use_headful, interactive=use_interactive, target_selector="table#checklist")
-            process_album_data("", html, aid, cat)
+    files = st.file_uploader("Saved album pages", type=["html", "htm"], accept_multiple_files=True) or []
+    results, used = [], set()
+    for fetched_id, html in reversed(list(fetched.items())):  # newest first
+        name, ext_id = describe_file(html, fetched_id, fetched_id, f"https://www.laststicker.com/cards/{fetched_id}")
+        results.append({"source": "Fetched with browser", "html": html, "csv": unique_name(name, used), "ext": ext_id})
+    for up in files:
+        html = up.getvalue().decode("utf-8", errors="ignore")
+        name, ext_id = describe_file(html, up.name, aid if len(files) == 1 else "")
+        results.append({"source": up.name, "html": html, "csv": unique_name(name, used), "ext": ext_id})
+    if fetched:
+        st.button("Clear fetched albums", on_click=fetched.clear)
+    if results:
+        show_results(results)
 
-elif page == "Album from file":
-    st.title("📓 Album from file")
-    up = st.file_uploader("Upload Album HTML", type=["html"])
-    cat = st.radio("Category", ["Stickers", "Cards", "Mixed"], index=2, key="spec_cat")
-    if up:
-        process_album_data(up.read().decode("utf-8", errors="ignore"), "", "uploaded", cat)
-
-elif page == "Album Checklist from file":
-    st.title("📓 Album Checklist from file")
+def checklist_page():
+    st.title("🗂️ Album Checklist from file")
+    st.info(
+        "**Instructions**\n\n"
+        "1. Open the category page `laststicker.com/cards/s/[CATEGORY_ID]` in your browser.\n"
+        "2. When the albums are visible, press **Ctrl+S** and choose **Webpage, HTML Only**.\n"
+        "3. Drop the saved file below.\n"
+        "4. Tick **Stickeristas** for the albums you want marked, then click **Download Excel**."
+    )
     up = st.file_uploader("Upload Category Page HTML", type=["html"])
     if up:
         albums = process_category_html(up.read().decode("utf-8", errors="ignore"))
@@ -196,3 +342,17 @@ elif page == "Album Checklist from file":
             out = BytesIO()
             with pd.ExcelWriter(out, engine='openpyxl') as wr: df_exp.to_excel(wr, index=False)
             st.download_button("Download Excel", out.getvalue(), "albums.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+# Navigation
+navigation = st.navigation({
+    "Albums": [
+        st.Page(album_page, title="Album", icon="📓", default=True),
+        st.Page(checklist_page, title="Album Checklist from file", icon="🗂️", url_path="album-checklist"),
+    ],
+    "Collectors": [
+        st.Page(user_page, title="User from file", icon="👤", url_path="user"),
+    ],
+})
+st.sidebar.markdown("### 🔄 SyncCollection")
+st.sidebar.caption("**Album**: one or more albums to CSV\n\n**Album Checklist**: a category to Excel\n\n**User**: a collector's needed and offered stickers")
+navigation.run()

@@ -1,7 +1,5 @@
-cloudscraper
 beautifulsoup4
 pandas
-streamlit
+streamlit>=1.46
 openpyxl
 playwright
-playwright-stealth
