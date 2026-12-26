@@ -53,4 +53,4 @@ streamlit run app.py
 
 ## 🔖 Bookmarklet (no saving needed)
 
-Open `bookmarklet/install.html` in your browser and drag the button to the bookmarks bar. On any LastSticker album page, click the bookmark to download the checklist as CSV. Files are named `_standard`, `_standard_CHECK_EXTENDED` (the album has an extended checklist; `/checklist` pages are temporarily unavailable) or `_extended`. The source is in `bookmarklet/checklist_to_csv.js`.
+Open `bookmarklet/install.html` in your browser and drag the button to the bookmarks bar. On any LastSticker album page, click the bookmark to download the checklist as CSV. Files are named after the album ID, and a message tells you if there is an extended checklist. The source is in `bookmarklet/checklist_to_csv.js`.

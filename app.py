@@ -159,10 +159,10 @@ def describe_file(html, filename, typed_id="", page_url=""):
     aid = find_album_id(soup, url, name, typed_id)
     if not aid:  # last resort: build it from the album name, then from the file name
         aid = re.sub(r"[^\w-]+", "_", name.lower().replace("'", "")).strip("_") or filename.rsplit(".", 1)[0]
-    if is_extended: return f"{aid}_extended", ""
+    if is_extended: return aid, ""
     if any(re.search(rf"/cards/{re.escape(aid)}/checklist/?(?:[?#]|$)", a['href']) for a in soup.find_all('a', href=True)):
-        return f"{aid}_standard_CHECK_EXTENDED", aid
-    return f"{aid}_standard", ""
+        return aid, aid
+    return aid, ""
 
 def extended_button(label, aid, key):
     if EXTENDED_AVAILABLE and aid:
