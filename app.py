@@ -102,6 +102,7 @@ def extract_stickers_from_html(html):
         for row in rows:
             cols = row.find_all(['td', 'th'])
             if len(cols) >= 4:
+                for pz in row.select("div.pz"): pz.parent.decompose()  # puzzle piece footnote
                 no, title, sec, typ = [c.get_text(strip=True) for c in cols[:4]]
                 if no.lower() == "no." or title.lower() == "title": continue
                 cat = "card" if (card_album or "card" in typ.lower()) else "sticker"
