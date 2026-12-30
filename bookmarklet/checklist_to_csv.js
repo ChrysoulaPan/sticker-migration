@@ -15,6 +15,8 @@ var englishType={};
 if(source!==document)source.querySelectorAll("table#checklist tr").forEach(function(tr){var c=tr.querySelectorAll("td,th");if(c.length>=4)englishType[text(c[0])]=text(c[3]);});
 var body=table.querySelector("tbody")||table,out=["No.,Title,Section,Type,Category"];
 body.querySelectorAll("tr").forEach(function(tr){
+tr=tr.cloneNode(true);
+tr.querySelectorAll("div.pz").forEach(function(p){p.parentNode.remove();});
 var c=tr.querySelectorAll("td,th");if(c.length<4||!tr.querySelector("td"))return;
 var v=[0,1,2,3].map(function(i){return text(c[i]);});
 if(v[0].toLowerCase()==="no."||v[1].toLowerCase()==="title")return;
