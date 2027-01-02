@@ -3,3 +3,5 @@ pandas
 streamlit>=1.46
 openpyxl
 playwright
+SQLAlchemy>=2.0
+psycopg[binary]

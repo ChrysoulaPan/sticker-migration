@@ -46,6 +46,10 @@ py -m playwright install chromium
 
 ## ▶️ Running the App
 
+On Windows, double-click `run.bat`. It installs what is missing (including Chromium) and starts the app.
+
+On other systems:
+
 ```bash
 streamlit run app.py
 ```
@@ -54,3 +58,24 @@ streamlit run app.py
 ## 🔖 Bookmarklet (no saving needed)
 
 Open `bookmarklet/install.html` in your browser and drag the button to the bookmarks bar. On any LastSticker album page, click the bookmark to download the checklist as CSV. Files are named after the album ID, and a message tells you if there is an extended checklist. The source is in `bookmarklet/checklist_to_csv.js`.
+
+---
+
+## 🗄️ Stickeristas audit (database)
+
+```bash
+pip install -r requirements.txt
+python migrate.py "C:\path\to\Stickers"   # one-time import of earlier CSVs and cached pages
+streamlit run app.py
+```
+
+Without settings, data is stored in `synccollection.db` next to the app.
+To use a hosted Postgres database (for example Neon), create `.streamlit/secrets.toml`
+(never commit it) or set an environment variable with the same name:
+
+```toml
+DATABASE_URL = "postgresql://user:password@host/dbname?sslmode=require"
+# READ_ONLY = "1"   # set on a shared deployment: there is no sign-in yet
+```
+
+The app and `migrate.py` both read these settings.

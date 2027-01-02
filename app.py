@@ -2,6 +2,7 @@ import streamlit as st
 from bs4 import BeautifulSoup
 import pandas as pd
 import re
+from stickers_ui import PAGES as STICKERISTAS_PAGES
 import unicodedata
 import json
 from io import BytesIO
@@ -350,6 +351,7 @@ navigation = st.navigation({
         st.Page(album_page, title="Album", icon="📓", default=True),
         st.Page(checklist_page, title="Album Checklist from file", icon="🗂️", url_path="album-checklist"),
     ],
+    "Stickeristas": STICKERISTAS_PAGES,
     "Collectors": [
         st.Page(user_page, title="User from file", icon="👤", url_path="user"),
     ],
